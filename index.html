@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Monoki — Live Demo (real images)</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  font-family: 'Courier New', Courier, monospace;
+}
+
+#main-content {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+}
+
+/* ── INTRO MODULE ── */
+#monoki-intro {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  z-index: 1000;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+#monoki-intro.is-exiting {
+  transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1);
+  transform: translateY(-110vh);
+}
+
+.monoki-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--monoki-size, 300px);
+  height: var(--monoki-size, 300px);
+  transform: translate(-50%, -50%);
+}
+
+#monoki-layer-top {
+  /* mix-blend-mode: screen — убран: PNG имеет реальную альфа-прозрачность */
+  will-change: transform;
+}
+
+.monoki-layer svg, .monoki-layer img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* Progress bar */
+#monoki-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  width: 0%;
+  background: rgba(255,255,255,0.3);
+  transition: width 0.05s linear;
+}
+
+/* Hint */
+#monoki-hint {
+  position: absolute;
+  bottom: 8vh;
+  left: 50%;
+  transform: translateX(-50%);
+  color: rgba(255,255,255,0.3);
+  font-size: 10px;
+  letter-spacing: 4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  animation: pulse 2.2s ease-in-out infinite;
+  transition: opacity 0.4s;
+}
+#monoki-hint.hidden { opacity: 0; }
+@keyframes pulse {
+  0%,100% { opacity: 0.3; transform: translateX(-50%) translateY(0); }
+  50%      { opacity: 0.6; transform: translateX(-50%) translateY(-5px); }
+}
+
+/* Enter button */
+#monoki-enter-btn {
+  position: fixed;
+  bottom: 15vh;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 999;
+  background: transparent;
+  color: #fff;
+  border: 1.5px solid #0055ff;
+  border-radius: 2px;
+  padding: 16px 52px;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 12px;
+  letter-spacing: 5px;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.7s ease 0.2s, background 0.25s, color 0.25s;
+}
+#monoki-enter-btn.is-visible { opacity: 1; pointer-events: auto; }
+#monoki-enter-btn:hover { background: #0055ff; }
+
+/* Demo label */
+#demo-label {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  color: rgba(255,255,255,0.2);
+  font-size: 9px;
+  letter-spacing: 3px;
+  z-index: 2000;
+  text-transform: uppercase;
+}
+</style>
+</head>
+<body>
+
+<div id="demo-label">DEMO — REAL IMAGES</div>
+
+<div id="main-content">
+  <p style="color:rgba(255,255,255,0.12); font-size:11px; letter-spacing:4px; text-transform:uppercase;">monoki — your site content</p>
+</div>
+
+<div id="monoki-intro">
+
+  <!-- BOTTOM LAYER: monoki artwear — статичный, никогда не двигается -->
+  <div id="monoki-layer-bottom" class="monoki-layer">
+    <img
+      src="https://i.postimg.cc/jjZ1qjQx/Pervoe-Logo-nizhniy-sloy.png"
+      alt="monoki artwear"
+      crossorigin="anonymous"
+    />
+  </div>
+
+  <!-- TOP LAYER: реальный PNG логотипа с прозрачным фоном -->
+  <div id="monoki-layer-top" class="monoki-layer">
+    <img
+      src="https://i.postimg.cc/k5bVqVdQ/Logo-prozrachniy.png"
+      alt="monoki kimono logo"
+      crossorigin="anonymous"
+    />
+  </div>
+
+  <div id="monoki-progress"></div>
+  <div id="monoki-hint">↑ &nbsp; swipe / scroll to reveal</div>
+</div>
+
+<button id="monoki-enter-btn">Enter Monoki</button>
+
+<script>
+(function () {
+  'use strict';
+
+  const CFG = {
+    logoSizeVmin:     0.65,
+    lockYFactor:      1.0,
+    wheelSensitivity: 0.9,
+    pauseMs:          500,
+    snapBackDuration: 380,
+    enterHref:        null,
+  };
+
+  const intro      = document.getElementById('monoki-intro');
+  const topLayer   = document.getElementById('monoki-layer-top');
+  const hint       = document.getElementById('monoki-hint');
+  const enterBtn   = document.getElementById('monoki-enter-btn');
+  const progressEl = document.getElementById('monoki-progress');
+
+  let state      = 'idle';
+  let topY       = 0;
+  let lockY      = 0;
+  let logoSize   = 0;
+  let touchStartY = 0;
+  let dragBaseY   = 0;
+  let wheelAccum  = 0;
+  let pauseTimer  = null;
+  let hintHidden  = false;
+
+  function init() {
+    const vmin  = Math.min(window.innerWidth, window.innerHeight);
+    logoSize    = vmin * CFG.logoSizeVmin;
+    lockY       = -(logoSize * CFG.lockYFactor);
+    document.documentElement.style.setProperty('--monoki-size', logoSize + 'px');
+    setTopLayerY(0, false);
+    updateProgress(0);
+  }
+
+  function setTopLayerY(y, animated) {
+    topY = y;
+    const dur = animated ? CFG.snapBackDuration : 0;
+    topLayer.style.transition = dur > 0
+      ? `transform ${dur}ms cubic-bezier(0.25, 0.46, 0.45, 0.94)`
+      : 'none';
+    topLayer.style.transform = `translate(-50%, calc(-50% + ${y}px))`;
+    updateProgress(y);
+  }
+
+  function updateProgress(y) {
+    const pct = Math.abs(y / lockY) * 100;
+    progressEl.style.width = Math.min(pct, 100) + '%';
+  }
+
+  function clamp(v, mn, mx) { return Math.max(mn, Math.min(mx, v)); }
+
+  function hideHint() {
+    if (!hintHidden) { hintHidden = true; hint.classList.add('hidden'); }
+  }
+
+  function snapToLock() {
+    state = 'locked';
+    topLayer.style.transition = 'transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1)';
+    topY = lockY;
+    topLayer.style.transform = `translate(-50%, calc(-50% + ${lockY}px))`;
+    updateProgress(lockY);
+  }
+
+  function triggerExit() {
+    if (state === 'exited') return;
+    state = 'exited';
+    clearTimeout(pauseTimer);
+    topLayer.style.transition = 'none';
+    topLayer.style.transform = `translate(-50%, calc(-50% + ${lockY}px))`;
+    setTimeout(() => { intro.classList.add('is-exiting'); }, 120);
+    setTimeout(() => { enterBtn.classList.add('is-visible'); }, 700);
+  }
+
+  function processDrag(deltaUp) {
+    if (state === 'exited') return;
+    const target = clamp(dragBaseY - deltaUp, lockY, 0);
+    setTopLayerY(target, false);
+    if (target <= lockY && state !== 'locked') snapToLock();
+    else if (target > lockY && state === 'locked') state = 'dragging';
+  }
+
+  // ── Touch ──
+  intro.addEventListener('touchstart', e => {
+    if (state === 'exited') return;
+    touchStartY = e.touches[0].clientY;
+    dragBaseY   = topY;
+    state       = 'dragging';
+    clearTimeout(pauseTimer);
+    hideHint();
+    topLayer.style.transition = 'none';
+  }, { passive: true });
+
+  intro.addEventListener('touchmove', e => {
+    if (state === 'exited') return;
+    processDrag(touchStartY - e.touches[0].clientY);
+  }, { passive: true });
+
+  intro.addEventListener('touchend', () => {
+    if (state === 'exited') return;
+    if (state === 'locked') triggerExit();
+    else { state = 'idle'; setTopLayerY(0, true); }
+  });
+
+  intro.addEventListener('touchcancel', () => {
+    if (state !== 'locked' && state !== 'exited') { state = 'idle'; setTopLayerY(0, true); }
+  });
+
+  // ── Wheel ──
+  intro.addEventListener('wheel', e => {
+    e.preventDefault();
+    if (state === 'exited') return;
+    clearTimeout(pauseTimer);
+    hideHint();
+
+    wheelAccum = clamp(wheelAccum + e.deltaY * CFG.wheelSensitivity, 0, Math.abs(lockY));
+    setTopLayerY(-wheelAccum, false);
+
+    if (wheelAccum >= Math.abs(lockY)) {
+      if (state !== 'locked') snapToLock();
+    } else {
+      state = 'dragging';
+    }
+
+    if (wheelAccum > 0) {
+      pauseTimer = setTimeout(() => {
+        if (state !== 'exited') triggerExit();
+      }, CFG.pauseMs);
+    }
+  }, { passive: false });
+
+  // ── Enter ──
+  enterBtn.addEventListener('click', () => {
+    if (CFG.enterHref) window.location.href = CFG.enterHref;
+    else window.dispatchEvent(new CustomEvent('monoki:enter'));
+  });
+
+  window.addEventListener('monoki:enter', () => {
+    document.getElementById('main-content').style.zIndex = '2000';
+  });
+
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(init, 150);
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>
